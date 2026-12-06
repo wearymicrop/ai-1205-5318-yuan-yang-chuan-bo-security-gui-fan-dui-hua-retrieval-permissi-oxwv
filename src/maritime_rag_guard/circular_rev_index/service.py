@@ -8,6 +8,8 @@ from typing import Any, Mapping, Sequence
 
 from maritime_rag_guard.circular_rev_index.contracts import (
     AclEpochState,
+    ApplicableVersion,
+    ApplicableVersionResolution,
     CircularClause,
     CircularRecord,
     RevisionChainSummary,
@@ -17,7 +19,9 @@ from maritime_rag_guard.circular_rev_index.revision_chain import (
     detect_circular_window_overlap,
     detect_supersede_cycle,
     hydrate_circular_record,
+    resolve_applicable_circulars,
     resolve_terminal_replacement,
+    vessel_scope_gap,
 )
 from maritime_rag_guard.core.maritime_wal import (
     MaritimeGuardError,
@@ -152,6 +156,7 @@ class CircularRevIndexService:
             effective_from,
             effective_until,
             existing,
+            candidate_vessel_classes=allowed_vessel_classes,
         )
         if overlaps and not allow_overlap:
             raise MaritimeGuardError(
@@ -207,8 +212,60 @@ class CircularRevIndexService:
         new_circular_id: str,
         expected_lock_version: int,
     ) -> dict[str, Any]:
-        """Atomically mark old_circular_id SUPERSEDED by new_circular_id under CAS lock."""
+        """Atomically mark old_circular_id SUPERSEDED by new_circular_id under CAS lock.
+
+        All invariants are validated BEFORE any WAL write, so a rejected replacement
+        leaves the old circular fully intact (no dangling links, no lost sole basis):
+
+        1. the old circular exists and the optimistic lock version matches (409 first);
+        2. the successor exists and belongs to the same society;
+        3. the revision link would not close a DAG cycle;
+        4. the successor's vessel-class scope covers every class the old version served,
+           so a narrowed successor can never strip a vessel class of its sole basis.
+        """
         existing = self.list_circulars()
+        by_id = {c.circular_id: c for c in existing}
+
+        old_record = by_id.get(old_circular_id)
+        if old_record is None:
+            raise MaritimeGuardError(
+                "CIRCULAR_NOT_FOUND",
+                f"Unknown circular: {old_circular_id}",
+                {"circular_id": old_circular_id},
+            )
+        # Optimistic-lock conflicts are surfaced before any other replacement validation
+        # so concurrent writers always receive the 409 conflict semantics they expect.
+        if old_record.lock_version != expected_lock_version:
+            raise MaritimeGuardError(
+                "STALE_ACL_VERSION_CONFLICT",
+                f"Lock version mismatch for {old_circular_id}: expected {expected_lock_version}, "
+                f"actual {old_record.lock_version}",
+                {
+                    "circular_id": old_circular_id,
+                    "expected_lock_version": expected_lock_version,
+                    "actual_lock_version": old_record.lock_version,
+                },
+            )
+        new_record = by_id.get(new_circular_id)
+        if new_record is None:
+            raise MaritimeGuardError(
+                "SUCCESSOR_CIRCULAR_NOT_FOUND",
+                f"Supersession target circular does not exist: {new_circular_id}",
+                {"old_circular_id": old_circular_id, "new_circular_id": new_circular_id},
+            )
+        if old_record.society != new_record.society:
+            raise MaritimeGuardError(
+                "SUPERSEDE_SOCIETY_MISMATCH",
+                f"Cannot supersede {old_circular_id} ({old_record.society}) with a "
+                f"{new_record.society} circular {new_circular_id}",
+                {
+                    "old_circular_id": old_circular_id,
+                    "new_circular_id": new_circular_id,
+                    "old_society": old_record.society,
+                    "new_society": new_record.society,
+                },
+            )
+
         link_map = {c.circular_id: c.superseded_by for c in existing}
         cycle = detect_supersede_cycle(old_circular_id, new_circular_id, link_map)
         if cycle is not None:
@@ -217,6 +274,22 @@ class CircularRevIndexService:
                 f"Superseding {old_circular_id} with {new_circular_id} creates cycle: {' -> '.join(cycle)}",
                 {"cycle": cycle},
             )
+
+        uncovered = vessel_scope_gap(new_record.allowed_vessel_classes, old_record.allowed_vessel_classes)
+        if uncovered:
+            raise MaritimeGuardError(
+                "SUPERSEDE_SCOPE_GAP",
+                f"Successor {new_circular_id} drops vessel classes covered by {old_circular_id}: "
+                f"{', '.join(uncovered)}",
+                {
+                    "old_circular_id": old_circular_id,
+                    "new_circular_id": new_circular_id,
+                    "uncovered_vessel_classes": list(uncovered),
+                    "old_scope": list(old_record.allowed_vessel_classes),
+                    "new_scope": list(new_record.allowed_vessel_classes),
+                },
+            )
+
         now_iso = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
         return self.vault.supersede_circular_cas(
             old_circular_id=old_circular_id,
@@ -262,4 +335,55 @@ class CircularRevIndexService:
             active_ids=active_ids,
             obsolete_ids=obsolete_ids,
             replacement_map=replacements,
+        )
+
+    def get_circular(self, circular_id: str) -> CircularRecord | None:
+        """Fetch one hydrated circular record by ID, or None when absent."""
+        row = self.vault.get_circular(circular_id)
+        return hydrate_circular_record(row) if row is not None else None
+
+    def resolve_applicable_versions(
+        self,
+        vessel_class: str,
+        query_ts: str,
+        society: str | None = None,
+    ) -> ApplicableVersionResolution:
+        """Resolve the currently effective circular versions governing a vessel class.
+
+        Scope-closed directory lookup: parallel circulars for other vessel classes are
+        invisible, closed old versions cannot shadow successors, and only circulars whose
+        half-open UTC window contains ``query_ts`` are returned.
+        """
+        records = self.list_circulars()
+        vessel_norm = vessel_class.strip().upper()
+        society_norm = society.strip().upper() if society and society.strip() else None
+        applicable = resolve_applicable_circulars(
+            records=records,
+            vessel_class=vessel_norm,
+            query_ts=query_ts,
+            society=society_norm,
+        )
+        versions = tuple(
+            ApplicableVersion(
+                circular_id=rec.circular_id,
+                society=rec.society,
+                title=rec.title,
+                status=rec.status,
+                effective_from=rec.effective_from,
+                effective_until=rec.effective_until,
+                allowed_vessel_classes=rec.allowed_vessel_classes,
+                required_endorsement=rec.required_endorsement,
+                clause_ids=tuple(c.clause_id for c in rec.clauses),
+                superseded_by=rec.superseded_by,
+            )
+            for rec in applicable
+        )
+        ids = tuple(v.circular_id for v in versions)
+        return ApplicableVersionResolution(
+            vessel_class=vessel_norm,
+            query_ts=query_ts,
+            society=society_norm,
+            applicable_versions=versions,
+            applicable_circular_ids=ids,
+            has_applicable_version=bool(versions),
         )

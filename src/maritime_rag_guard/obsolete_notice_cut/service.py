@@ -30,11 +30,13 @@ class ObsoleteNoticeCutService:
         rep_map = dict(summary.replacement_map)
         if replacement_override:
             rep_map.update(replacement_override)
+        records_by_id = {c.circular_id: c for c in self.rev_index.list_circulars()}
         return cut_obsolete_candidates(
             candidates=acl_candidates,
             query_ts=query_ts,
             replacement_map=rep_map,
             known_obsolete_ids=summary.obsolete_ids,
+            records_by_id=records_by_id,
         )
 
     def summarize_cuts(self, report: ObsoleteCutReport) -> dict[str, int]:

@@ -28,7 +28,7 @@
 
 | 边界场景 | 异常风险与背景 | 工程实现方案 | 代码位置 | 验证测试 |
 | --- | --- | --- | --- | --- |
-| 版本生效时间窗重叠控制 | 同船级社通函半开生效区间交叠；直觉处理易导致：查询边界随机命中新旧两版通函 | 半开区间 `[effective_from, effective_until)` 交集校验并阻断注册 | `src/maritime_rag_guard/circular_rev_index/revision_chain.py:47` | `tests/test_circular_rev_index.py::TestCircularRevIndex::test_overlapping_circular_windows_rejected` |
+| 版本生效时间窗重叠控制 | 同船级社通函半开生效区间交叠；直觉处理易导致：查询边界随机命中新旧两版通函，或不同船型并行版本、已失效旧版互相阻挡 | 半开区间 `[effective_from, effective_until)` 交集校验仅在同船级社且船型适用范围相交时阻断注册；已闭合生命周期或窗口已结束的旧版不阻挡继任；继任船型范围缩窄（`SUPERSEDE_SCOPE_GAP`）与缺失继任（`SUCCESSOR_CIRCULAR_NOT_FOUND`）在写入前拒绝且旧版零改动 | `src/maritime_rag_guard/circular_rev_index/revision_chain.py:79` | `tests/test_circular_rev_index.py::TestCircularRevIndex::test_parallel_release_for_disjoint_vessel_class_is_allowed` 等范围收口用例 |
 | 并发更新乐观锁冲突拦截 | 并发换版或陈旧提交覆盖当前 ACL 纪元；直觉处理易导致：后写入无条件覆盖导致权限回退 | SQLite WAL 事务内 CAS 校验 `expected_lock_version`，冲突返回 409 | `src/maritime_rag_guard/core/maritime_wal.py:277` | `tests/test_circular_rev_index.py::TestCircularRevIndex::test_stale_acl_epoch_lock_rejected_without_mutation` |
 | 极端得分数值溢出稳定性 | 混合检索相关性对数几率达到 `±500`；直觉处理易导致：直接计算 `exp` 导致 `inf`/`nan` 或全零下溢 | Max-shifted `stable_logsumexp` 与 `stable_softmax` 平移计算 | `src/maritime_rag_guard/hull_hybrid_search/rrf_retriever.py:21` | `tests/test_hull_hybrid_search.py::TestHullHybridSearch::test_extreme_logits_logsumexp_and_softmax_avoid_nan_inf` |
 | 空集与零正样本安全评测 | 权限前置裁剪后可用条款为空或零命中查询；直觉处理易导致：检索/指标计算除零抛出异常或越权放行 | 显式返回 `ACL_EMPTY_CANDIDATE_POOL` 与 `EMPTY_RETRIEVAL_HIT` | `src/maritime_rag_guard/vessel_acl_filter/acl_pruner.py:58` | `tests/test_vessel_acl_filter.py::TestVesselAclFilter::test_insufficient_endorsement_triggers_empty_candidate_pool_code` |
@@ -40,6 +40,7 @@
 ## 4. 核心不变式与一致性约束
 
 - 权限与废止不变量：任何未通过 `vessel_acl_filter` 或已被 `obsolete_notice_cut` 剔除的通函绝不进入 BM25/向量检索池，且 `TroubleshootingBasisSheet.citations` 中零废止通函引用。
+- 适用范围收口不变量：不同船型的并行通函互不阻挡；已失效旧版不阻挡同范围新版；换版继任者必须覆盖旧版全部适用船型，任何换版失败都保留旧版原状（无悬空替代链接、无船型失去唯一依据）；排障依据单的 `applicable_circular_ids` 即为该船型在查询时刻的全部适用版本。
 - 偏移与批不变性不变量：所有引文切片 `raw[char_start:char_end]` 与 UTF-8 字节切片逐字吻合，`batch=1` 与含填充位拼批输出的 RRF 得分误差 `< 1e-6`。
 
 ## 5. 运行边界与非目标范围

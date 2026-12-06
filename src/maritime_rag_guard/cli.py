@@ -71,7 +71,8 @@ def run_demo_scenario(pipeline: MaritimeGuardPipeline) -> dict[str, Any]:
         query_ts="2026-12-05T11:00:00Z",
     )
 
-    # Register newer revision and supersede CIR-CCS-2026-14 to observe cache eviction & replay drift
+    # Register newer revision and supersede CIR-CCS-2026-14 to observe cache eviction & replay drift.
+    # The successor must cover every vessel class served by the old circular (scope-closure guard).
     pipeline.rev_index.register_circular(
         circular_id="CIR-CCS-2028-01",
         society="CCS",
@@ -80,7 +81,7 @@ def run_demo_scenario(pipeline: MaritimeGuardPipeline) -> dict[str, Any]:
         superseded_by=None,
         effective_from="2028-01-01T00:00:00Z",
         effective_until="2030-01-01T00:00:00Z",
-        allowed_vessel_classes=("CONTAINER_PANAMAX", "BULK_CAPESIZE"),
+        allowed_vessel_classes=("CONTAINER_PANAMAX", "BULK_CAPESIZE", "LNG_MEMBRANE"),
         required_endorsement="ENGINE_CHIEF_CLASS1",
         clauses=(
             CircularClause(
@@ -134,7 +135,7 @@ def run_degraded_scenario(pipeline: MaritimeGuardPipeline) -> dict[str, Any]:
             status="ACTIVE",
             superseded_by=None,
             effective_from="2026-09-01T00:00:00Z",
-            effective_until="2027-06-01T00:00:00Z",
+            effective_until="2029-06-01T00:00:00Z",
             allowed_vessel_classes=("CONTAINER_PANAMAX",),
             required_endorsement="ENGINE_CHIEF_CLASS1",
             clauses=(CircularClause("OV-1", "测试交叠通函"),),
@@ -144,10 +145,11 @@ def run_degraded_scenario(pipeline: MaritimeGuardPipeline) -> dict[str, Any]:
 
     cycle_err: dict[str, Any] = {}
     try:
+        current_lock = pipeline.rev_index.get_circular("CIR-CCS-2026-14").lock_version
         pipeline.rev_index.supersede_circular(
             old_circular_id="CIR-CCS-2026-14",
             new_circular_id="CIR-CCS-2024-08",
-            expected_lock_version=1,
+            expected_lock_version=current_lock,
         )
     except MaritimeGuardError as exc:
         cycle_err = {"code": exc.code, "message": exc.message}

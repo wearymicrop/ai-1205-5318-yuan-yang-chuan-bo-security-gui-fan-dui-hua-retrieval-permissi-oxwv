@@ -86,6 +86,17 @@ def _h_troubleshoot(p: MaritimeGuardPipeline, _params: dict[str, str], body: dic
     return int(HTTPStatus.OK), sheet.to_dict()
 
 
+def _h_applicable_versions(p: MaritimeGuardPipeline, _params: dict[str, str], body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    """Resolve the effective circular versions governing a vessel class at query time."""
+    society = body.get("society")
+    resolution = p.rev_index.resolve_applicable_versions(
+        vessel_class=str(body["vessel_class"]),
+        query_ts=str(body.get("query_ts", "2026-12-05T11:00:00Z")),
+        society=str(society) if society else None,
+    )
+    return int(HTTPStatus.OK), resolution.to_dict()
+
+
 def _h_list_sheets(p: MaritimeGuardPipeline, _params: dict[str, str], _body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
     return int(HTTPStatus.OK), {"sheets": p.qa_ledger.recent_sheets(limit=25)}
 
@@ -111,6 +122,7 @@ MARITIME_ROUTES: tuple[tuple[str, re.Pattern[str], RouteFn], ...] = (
     ("POST", re.compile(r"^/api/circulars$"), _h_register_circular),
     ("POST", re.compile(r"^/api/circulars/(?P<circular_id>[A-Za-z0-9._-]+)/supersede$"), _h_supersede_circular),
     ("POST", re.compile(r"^/api/troubleshoot$"), _h_troubleshoot),
+    ("POST", re.compile(r"^/api/circulars/applicable-versions$"), _h_applicable_versions),
     ("GET", re.compile(r"^/api/sheets$"), _h_list_sheets),
     ("POST", re.compile(r"^/api/sheets/(?P<sheet_id>[A-Za-z0-9._-]+)/replay$"), _h_replay_sheet),
     ("POST", re.compile(r"^/api/demo$"), _h_demo),

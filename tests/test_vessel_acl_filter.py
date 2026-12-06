@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from maritime_rag_guard.circular_rev_index import CircularRevIndexService
+from maritime_rag_guard.circular_rev_index import CircularClause, CircularRevIndexService
 from maritime_rag_guard.core.maritime_wal import MaritimeWalVault
 from maritime_rag_guard.vessel_acl_filter import VesselAccessContext, VesselAclFilterService
 
@@ -80,3 +80,40 @@ class TestVesselAclFilter(unittest.TestCase):
         batch = self.svc.batch_filter(self.circulars, [ctx_a, ctx_b])
         self.assertFalse(batch[0].empty_pool)
         self.assertTrue(batch[1].empty_pool)
+
+    def test_parallel_vessel_class_circulars_do_not_block_each_other(self) -> None:
+        """Two same-society parallel releases on disjoint scopes both survive ACL pruning."""
+        extra = self.rev.register_circular(
+            circular_id="CIR-CCS-2026-RORO",
+            society="CCS",
+            title="Parallel RORO Release",
+            status="ACTIVE",
+            superseded_by=None,
+            effective_from="2026-09-01T00:00:00Z",
+            effective_until="2027-09-01T00:00:00Z",
+            allowed_vessel_classes=("RORO_PCTC",),
+            required_endorsement="ENGINE_CHIEF_CLASS1",
+            clauses=(CircularClause("RORO-1", "汽车船并行版本"),),
+        )
+        all_circulars = [*self.circulars, extra]
+
+        roro_res = self.svc.filter_candidates(all_circulars, "RORO_PCTC", ("ENGINE_CHIEF_CLASS1",))
+        roro_ids = {c.circular_id for c in roro_res.permitted_clauses}
+        self.assertEqual(roro_ids, {"CIR-CCS-2026-RORO"})
+
+        container_res = self.svc.filter_candidates(
+            all_circulars, "CONTAINER_PANAMAX", ("ENGINE_CHIEF_CLASS1",)
+        )
+        container_ids = {c.circular_id for c in container_res.permitted_clauses}
+        self.assertIn("CIR-CCS-2026-14", container_ids)
+        self.assertNotIn("CIR-CCS-2026-RORO", container_ids)
+
+    def test_permitted_candidate_carries_vessel_scope_hint(self) -> None:
+        res = self.svc.filter_candidates(
+            self.circulars,
+            vessel_class="CONTAINER_PANAMAX",
+            endorsements=("ENGINE_CHIEF_CLASS1",),
+        )
+        candidate = next(c for c in res.permitted_clauses if c.circular_id == "CIR-CCS-2026-14")
+        self.assertEqual(candidate.vessel_class_hint, "CONTAINER_PANAMAX")
+        self.assertIn("CONTAINER_PANAMAX", candidate.allowed_vessel_classes)

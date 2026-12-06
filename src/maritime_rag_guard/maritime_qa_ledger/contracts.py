@@ -27,6 +27,7 @@ class TroubleshootingBasisSheet:
     zero_obsolete_verified: bool
     sheet_status: str
     diagnostics: tuple[str, ...] = field(default_factory=tuple)
+    applicable_circular_ids: tuple[str, ...] = field(default_factory=tuple)
 
     def to_dict(self) -> dict[str, Any]:
         payload = asdict(self)
@@ -37,6 +38,7 @@ class TroubleshootingBasisSheet:
         payload["cut_obsolete_ids"] = list(self.cut_obsolete_ids)
         payload["citations"] = list(self.citations)
         payload["diagnostics"] = list(self.diagnostics)
+        payload["applicable_circular_ids"] = list(self.applicable_circular_ids)
         return payload
 
 

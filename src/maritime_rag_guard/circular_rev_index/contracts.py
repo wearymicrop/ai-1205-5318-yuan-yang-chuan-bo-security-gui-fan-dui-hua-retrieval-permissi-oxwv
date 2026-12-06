@@ -98,3 +98,57 @@ class RevisionChainSummary:
             "obsolete_ids": list(self.obsolete_ids),
             "replacement_map": dict(self.replacement_map),
         }
+
+
+@dataclass(frozen=True)
+class ApplicableVersion:
+    """One effective circular version applicable to a vessel class at a query instant."""
+
+    circular_id: str
+    society: str
+    title: str
+    status: str
+    effective_from: str
+    effective_until: str
+    allowed_vessel_classes: tuple[str, ...]
+    required_endorsement: str
+    clause_ids: tuple[str, ...]
+    superseded_by: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "circular_id": self.circular_id,
+            "society": self.society,
+            "title": self.title,
+            "status": self.status,
+            "effective_from": self.effective_from,
+            "effective_until": self.effective_until,
+            "allowed_vessel_classes": list(self.allowed_vessel_classes),
+            "required_endorsement": self.required_endorsement,
+            "clause_ids": list(self.clause_ids),
+            "superseded_by": self.superseded_by,
+        }
+
+
+@dataclass(frozen=True)
+class ApplicableVersionResolution:
+    """Scope-closed resolution of the circular versions governing a vessel at query time."""
+
+    vessel_class: str
+    query_ts: str
+    society: str | None
+    applicable_versions: tuple[ApplicableVersion, ...]
+    applicable_circular_ids: tuple[str, ...]
+    has_applicable_version: bool
+    status_code: str = "APPLICABLE_VERSION_RESOLVED"
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "vessel_class": self.vessel_class,
+            "query_ts": self.query_ts,
+            "society": self.society,
+            "applicable_versions": [v.to_dict() for v in self.applicable_versions],
+            "applicable_circular_ids": list(self.applicable_circular_ids),
+            "has_applicable_version": self.has_applicable_version,
+            "status_code": self.status_code,
+        }

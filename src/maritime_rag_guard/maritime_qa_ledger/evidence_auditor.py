@@ -64,6 +64,7 @@ def assemble_basis_sheet(
     query_ts: str,
     cache_hit: bool,
     evicted_stale_cache: int,
+    applicable_circular_ids: Sequence[str] = (),
 ) -> TroubleshootingBasisSheet:
     """Assemble TroubleshootingBasisSheet with explicit diagnostics and zero-obsolete proof."""
     diags: list[str] = []
@@ -102,6 +103,7 @@ def assemble_basis_sheet(
         zero_obsolete_verified=quote_res.zero_obsolete_verified,
         sheet_status=sheet_status,
         diagnostics=tuple(diags),
+        applicable_circular_ids=tuple(applicable_circular_ids),
     )
 
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import Counter
 from typing import Mapping, Sequence
 
+from maritime_rag_guard.circular_rev_index.revision_chain import vessel_scopes_intersect
 from maritime_rag_guard.core.maritime_wal import MaritimeGuardError, parse_iso_utc
 from maritime_rag_guard.obsolete_notice_cut.contracts import (
     CutCircularNotice,
@@ -16,14 +17,38 @@ from maritime_rag_guard.vessel_acl_filter.contracts import AclClauseCandidate
 OBSOLETE_STATUSES = frozenset({"SUPERSEDED", "WITHDRAWN", "REVOKED", "EXPIRED"})
 
 
+def _scoped_replacement(
+    candidate: AclClauseCandidate,
+    replacement_map: Mapping[str, str],
+    records_by_id: Mapping[str, object] | None = None,
+) -> str | None:
+    """Return a replacement ID only when its scope still covers the caller's vessel class.
+
+    A global replacement map may point at a successor that serves a narrower vessel
+    scope; such a link must not be advertised as the replacement for this vessel,
+    otherwise the directory would imply coverage the successor does not actually provide.
+    """
+    replacement = replacement_map.get(candidate.circular_id, candidate.superseded_by)
+    if replacement is None or records_by_id is None:
+        return replacement
+    successor = records_by_id.get(replacement)
+    if successor is None:
+        return replacement
+    successor_scopes = getattr(successor, "allowed_vessel_classes", ())
+    if vessel_scopes_intersect((candidate.vessel_class_hint,), successor_scopes):
+        return replacement
+    return None
+
+
 def classify_clause_obsolescence(
     candidate: AclClauseCandidate,
     query_ts: str,
     replacement_map: Mapping[str, str],
+    records_by_id: Mapping[str, object] | None = None,
 ) -> tuple[bool, str | None, str | None]:
     """Determine if a candidate clause must be cut due to status or half-open UTC bounds."""
     status_upper = candidate.status.strip().upper()
-    replacement = replacement_map.get(candidate.circular_id, candidate.superseded_by)
+    replacement = _scoped_replacement(candidate, replacement_map, records_by_id)
 
     if status_upper in OBSOLETE_STATUSES or candidate.superseded_by is not None:
         return True, "OBSOLETE_CIRCULAR_CUT", replacement
@@ -68,6 +93,7 @@ def cut_obsolete_candidates(
     query_ts: str,
     replacement_map: Mapping[str, str],
     known_obsolete_ids: Sequence[str] = (),
+    records_by_id: Mapping[str, object] | None = None,
 ) -> ObsoleteCutReport:
     """Remove all superseded, withdrawn, and out-of-window clauses prior to scoring."""
     eligible: list[EligibleClause] = []
@@ -76,7 +102,12 @@ def cut_obsolete_candidates(
     diags: list[str] = []
 
     for item in candidates:
-        is_cut, reason, replacement = classify_clause_obsolescence(item, query_ts, replacement_map)
+        is_cut, reason, replacement = classify_clause_obsolescence(
+            item,
+            query_ts,
+            replacement_map,
+            records_by_id=records_by_id,
+        )
         if is_cut:
             cuts.append(
                 CutCircularNotice(

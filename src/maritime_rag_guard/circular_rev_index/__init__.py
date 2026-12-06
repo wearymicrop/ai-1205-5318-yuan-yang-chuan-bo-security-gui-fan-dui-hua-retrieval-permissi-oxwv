@@ -2,15 +2,19 @@
 
 from maritime_rag_guard.circular_rev_index.contracts import (
     AclEpochState,
+    ApplicableVersion,
+    ApplicableVersionResolution,
     CircularClause,
-    CircularRecord,
     CircularOverlapDiagnostic,
+    CircularRecord,
     RevisionChainSummary,
 )
 from maritime_rag_guard.circular_rev_index.service import CircularRevIndexService
 
 __all__ = [
     "AclEpochState",
+    "ApplicableVersion",
+    "ApplicableVersionResolution",
     "CircularClause",
     "CircularOverlapDiagnostic",
     "CircularRecord",

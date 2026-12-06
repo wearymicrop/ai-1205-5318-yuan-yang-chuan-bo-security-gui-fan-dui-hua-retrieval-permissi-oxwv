@@ -92,6 +92,8 @@ def prune_circulars_by_acl(
                     text=clause.text,
                     position_rank=clause.position_rank,
                     acl_epoch=context.acl_epoch,
+                    allowed_vessel_classes=circ.allowed_vessel_classes,
+                    vessel_class_hint=context.vessel_class.strip().upper(),
                 )
             )
 

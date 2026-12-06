@@ -22,10 +22,23 @@
 
 | 原因码 | 触发场景 |
 |---|---|
-| `CIRCULAR_WINDOW_OVERLAP` | 同船级社序列号两版通函半开生效区间交叠 |
+| `CIRCULAR_WINDOW_OVERLAP` | 同船级社且**船型适用范围相交**的两版通函半开生效区间交叠；船型范围互不相交的并行版本互不阻挡 |
 | `CIRCULAR_REVISION_CYCLE` | 通函 `superseded_by` 修订链形成有向环 |
 | `STALE_ACL_VERSION_CONFLICT` | 提交的 `expected_lock_version` 与库内当前版本不符 |
+| `SUCCESSOR_CIRCULAR_NOT_FOUND` | 替代目标通函不存在；拒绝换版且旧版保持原状（不产生悬空替代链接） |
+| `SUPERSEDE_SOCIETY_MISMATCH` | 跨船级社替代（旧版与继任者 `society` 不一致） |
+| `SUPERSEDE_SCOPE_GAP` | 继任者船型范围未覆盖旧版全部适用船型，存在船型失去唯一依据 |
 | `ACL_EMPTY_CANDIDATE_POOL` | 船型或轮机证书权限不足，前置裁剪后可用条款为空 |
 | `OBSOLETE_CIRCULAR_CUT` | 通函处于 `SUPERSEDED`/`WITHDRAWN` 或超出生效区间被前置剔除 |
 | `EMPTY_RETRIEVAL_HIT` | 合法候选条款均未命中有效检索词元 |
 | `STALE_BASIS_CACHE_EVICTED` | ACL 版本或通函修订链更新导致旧依据缓存失效 |
+
+## 4. 通函目录按适用范围收口（Scope Closure）
+
+通函目录的交叠判定与替代校验必须按「船级社 × 船型适用范围」收口，而不是只看时间与船级社：
+
+1. **并行版本互不阻挡**：同一船级社可对不同船型并行发版。仅当两版通函的船型集合相交（`*` 通配与任意船型相交）且半开 UTC 窗在日历时间上真实相交时才报 `CIRCULAR_WINDOW_OVERLAP`；船型集合互不相交的并行版本允许时间窗交叠。
+2. **失效旧版不挡同范围新版**：生命周期已闭合（`SUPERSEDED`/`WITHDRAWN`/`REVOKED`/`EXPIRED`）的通函，或生效窗在候选通函开始前已经结束的通函，均不得阻挡同范围新版注册。
+3. **继任缩范围即拒绝**：`supersede_circular` 在任何 WAL 写入前完成全部校验（存在性 → 乐观锁 → 同船级社 → 环路 → 船型覆盖）。继任者必须覆盖旧版的全部适用船型，否则抛 `SUPERSEDE_SCOPE_GAP` 且旧版状态、替代链接与 `lock_version` 完全不变；任何校验失败都不得改写旧版（失败保留旧版，无悬空链接）。
+4. **替代映射不跨船型**：废止剔除在通告替代通函时会复核继任者船型范围是否仍覆盖当前调用船型；不覆盖则该条剔除记录的 `replacement_circular_id` 为 `null`，不暗示不存在的覆盖。
+5. **适用版本解析**：`resolve_applicable_versions(vessel_class, query_ts, society?)` 仅返回在查询时刻处于 ACTIVE、未被替代、半开窗 `[effective_from, effective_until)` 覆盖该时刻且船型范围覆盖调用船型的通函；排障依据单以 `applicable_circular_ids` 显式给出适用版本，并经 `POST /api/circulars/applicable-versions` 暴露。

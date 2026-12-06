@@ -6,8 +6,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from maritime_rag_guard.circular_rev_index import CircularRevIndexService
-from maritime_rag_guard.core.maritime_wal import MaritimeWalVault
+from maritime_rag_guard.circular_rev_index import CircularClause, CircularRevIndexService
+from maritime_rag_guard.core.maritime_wal import MaritimeGuardError, MaritimeWalVault
 from maritime_rag_guard.obsolete_notice_cut import ObsoleteNoticeCutService
 from maritime_rag_guard.vessel_acl_filter import VesselAclFilterService
 
@@ -70,3 +70,78 @@ class TestObsoleteNoticeCut(unittest.TestCase):
         cut_res = self.cut.cut_candidates((withdrawn,), query_ts="2026-12-05T11:00:00Z")
         self.assertTrue(cut_res.empty_after_cut)
         self.assertEqual(cut_res.cut_notices[0].cut_reason, "OBSOLETE_CIRCULAR_CUT")
+
+    def test_scope_gap_supersession_is_refused_so_sole_basis_survives(self) -> None:
+        """A narrowed successor must be rejected; the old circular stays applicable for all classes."""
+        self.rev.register_circular(
+            circular_id="CIR-CCS-NARROW",
+            society="CCS",
+            title="Narrow Successor",
+            status="ACTIVE",
+            superseded_by=None,
+            effective_from="2028-01-01T00:00:00Z",
+            effective_until="2030-01-01T00:00:00Z",
+            allowed_vessel_classes=("CONTAINER_PANAMAX",),
+            required_endorsement="ENGINE_CHIEF_CLASS1",
+            clauses=(CircularClause("NARROW-1", "缩窄继任"),),
+        )
+        with self.assertRaises(MaritimeGuardError) as ctx:
+            self.rev.supersede_circular("CIR-CCS-2026-14", "CIR-CCS-NARROW", expected_lock_version=1)
+        self.assertEqual(ctx.exception.code, "SUPERSEDE_SCOPE_GAP")
+
+        # LNG_MEMBRANE keeps its sole basis because the replacement never happened.
+        acl_res = self.acl.filter_candidates(
+            self.rev.list_circulars(), "LNG_MEMBRANE", ("ENGINE_CHIEF_CLASS1",)
+        )
+        cut_res = self.cut.cut_candidates(acl_res.permitted_clauses, query_ts="2026-12-05T11:00:00Z")
+        self.assertEqual(
+            {c.circular_id for c in cut_res.eligible_clauses},
+            {"CIR-CCS-2026-14"},
+        )
+
+    def test_cut_notice_drops_replacement_outside_caller_vessel_scope(self) -> None:
+        """When a successor does not cover the caller's vessel class, no replacement is advertised."""
+        self.rev.register_circular(
+            circular_id="CIR-CCS-NARROW",
+            society="CCS",
+            title="Narrow Successor",
+            status="ACTIVE",
+            superseded_by=None,
+            effective_from="2028-01-01T00:00:00Z",
+            effective_until="2030-01-01T00:00:00Z",
+            allowed_vessel_classes=("CONTAINER_PANAMAX",),
+            required_endorsement="ENGINE_CHIEF_CLASS1",
+            clauses=(CircularClause("NARROW-1", "缩窄继任"),),
+        )
+        # Force the link despite the scope gap via override to validate cutter-side scoping.
+        acl_res = self.acl.filter_candidates(
+            self.rev.list_circulars(), "LNG_MEMBRANE", ("ENGINE_CHIEF_CLASS1",)
+        )
+        old_candidates = tuple(c for c in acl_res.permitted_clauses if c.circular_id == "CIR-CCS-2026-14")
+        cut_res = self.cut.cut_candidates(
+            old_candidates,
+            query_ts="2028-06-01T00:00:00Z",
+            replacement_override={"CIR-CCS-2026-14": "CIR-CCS-NARROW"},
+        )
+        notice = next(n for n in cut_res.cut_notices if n.circular_id == "CIR-CCS-2026-14")
+        self.assertIsNone(notice.replacement_circular_id)
+
+    def test_full_scope_successor_resolves_for_every_covered_vessel_class(self) -> None:
+        self.rev.register_circular(
+            circular_id="CIR-CCS-2028-01",
+            society="CCS",
+            title="Full Scope Successor",
+            status="ACTIVE",
+            superseded_by=None,
+            effective_from="2028-01-01T00:00:00Z",
+            effective_until="2030-01-01T00:00:00Z",
+            allowed_vessel_classes=("CONTAINER_PANAMAX", "BULK_CAPESIZE", "LNG_MEMBRANE"),
+            required_endorsement="ENGINE_CHIEF_CLASS1",
+            clauses=(CircularClause("CCS-28-1", "全船型继任"),),
+        )
+        self.rev.supersede_circular("CIR-CCS-2026-14", "CIR-CCS-2028-01", expected_lock_version=1)
+        for vessel in ("CONTAINER_PANAMAX", "BULK_CAPESIZE", "LNG_MEMBRANE"):
+            resolution = self.rev.resolve_applicable_versions(
+                vessel, "2028-06-01T00:00:00Z", society="CCS"
+            )
+            self.assertEqual(resolution.applicable_circular_ids, ("CIR-CCS-2028-01",), vessel)

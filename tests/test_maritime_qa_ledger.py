@@ -84,7 +84,7 @@ class TestMaritimeQaLedger(unittest.TestCase):
             superseded_by=None,
             effective_from="2028-01-01T00:00:00Z",
             effective_until="2030-01-01T00:00:00Z",
-            allowed_vessel_classes=("CONTAINER_PANAMAX",),
+            allowed_vessel_classes=("CONTAINER_PANAMAX", "BULK_CAPESIZE", "LNG_MEMBRANE"),
             required_endorsement="ENGINE_CHIEF_CLASS1",
             clauses=(CircularClause("CCS-28-1", "辅机滑油新规"),),
         )

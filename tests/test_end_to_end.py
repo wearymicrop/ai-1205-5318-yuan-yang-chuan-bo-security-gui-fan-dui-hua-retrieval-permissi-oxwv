@@ -14,6 +14,7 @@ from pathlib import Path
 
 from maritime_rag_guard.circular_rev_index import CircularClause
 from maritime_rag_guard.cli import MaritimeGuardPipeline, main as cli_main
+from maritime_rag_guard.core.maritime_wal import MaritimeGuardError
 from maritime_rag_guard.server import MaritimeHttpRouter, build_maritime_server
 
 
@@ -38,6 +39,7 @@ class TestMaritimeEndToEnd(unittest.TestCase):
             query_ts="2026-12-05T11:00:00Z",
         )
         self.assertEqual(s1.citations[0]["circular_id"], "CIR-CCS-2026-14")
+        self.assertEqual(s1.applicable_circular_ids, ("CIR-CCS-2026-14",))
 
         pipeline.rev_index.register_circular(
             circular_id="CIR-CCS-2028-01",
@@ -47,7 +49,7 @@ class TestMaritimeEndToEnd(unittest.TestCase):
             superseded_by=None,
             effective_from="2028-01-01T00:00:00Z",
             effective_until="2030-01-01T00:00:00Z",
-            allowed_vessel_classes=("CONTAINER_PANAMAX",),
+            allowed_vessel_classes=("CONTAINER_PANAMAX", "BULK_CAPESIZE", "LNG_MEMBRANE"),
             required_endorsement="ENGINE_CHIEF_CLASS1",
             clauses=(CircularClause("CCS-28-01-5.1", "辅机滑油主管压力低于 0.24 MPa 自动起动备用泵"),),
         )
@@ -62,6 +64,7 @@ class TestMaritimeEndToEnd(unittest.TestCase):
         self.assertFalse(s2.cache_hit)
         self.assertIn("CIR-CCS-2026-14", s2.cut_obsolete_ids)
         self.assertEqual(s2.citations[0]["circular_id"], "CIR-CCS-2028-01")
+        self.assertEqual(s2.applicable_circular_ids, ("CIR-CCS-2028-01",))
 
     def test_cli_demo_and_degraded_emit_structured_json(self) -> None:
         buf_demo = io.StringIO()
@@ -152,6 +155,25 @@ class TestMaritimeEndToEnd(unittest.TestCase):
                 routes = json.loads(resp.read().decode("utf-8"))
                 self.assertGreaterEqual(len(routes["routes"]), 10)
 
+            applicable_payload = json.dumps(
+                {
+                    "vessel_class": "CONTAINER_PANAMAX",
+                    "query_ts": "2026-12-05T11:00:00Z",
+                    "society": "CCS",
+                }
+            ).encode("utf-8")
+            applicable_req = urllib.request.Request(
+                f"http://127.0.0.1:{port}/api/circulars/applicable-versions",
+                data=applicable_payload,
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(applicable_req, timeout=3) as resp:
+                self.assertEqual(resp.status, 200)
+                applicable = json.loads(resp.read().decode("utf-8"))
+                self.assertTrue(applicable["has_applicable_version"])
+                self.assertEqual(applicable["applicable_circular_ids"], ["CIR-CCS-2026-14"])
+
             payload = json.dumps(
                 {
                     "session_id": "http-1",
@@ -176,6 +198,53 @@ class TestMaritimeEndToEnd(unittest.TestCase):
             srv.shutdown()
             srv.server_close()
             t.join(timeout=2)
+
+    def test_scope_closed_troubleshoot_resolves_applicable_version(self) -> None:
+        """Parallel vessel releases coexist, and troubleshooting resolves the right applicable version."""
+        pipeline = MaritimeGuardPipeline(self.db_path, self.policy_path)
+        # Same-society parallel release for a vessel class outside every existing CCS scope.
+        pipeline.rev_index.register_circular(
+            circular_id="CIR-CCS-2026-RORO",
+            society="CCS",
+            title="Parallel RORO Release",
+            status="ACTIVE",
+            superseded_by=None,
+            effective_from="2026-09-01T00:00:00Z",
+            effective_until="2027-09-01T00:00:00Z",
+            allowed_vessel_classes=("RORO_PCTC",),
+            required_endorsement="ENGINE_CHIEF_CLASS1",
+            clauses=(CircularClause("RORO-1", "汽车船滚装系固并行规范"),),
+        )
+
+        container = pipeline.rev_index.resolve_applicable_versions(
+            "CONTAINER_PANAMAX", "2026-12-05T11:00:00Z", society="CCS"
+        )
+        roro = pipeline.rev_index.resolve_applicable_versions(
+            "RORO_PCTC", "2026-12-05T11:00:00Z", society="CCS"
+        )
+        self.assertEqual(container.applicable_circular_ids, ("CIR-CCS-2026-14",))
+        self.assertEqual(roro.applicable_circular_ids, ("CIR-CCS-2026-RORO",))
+
+        # Narrowed successor must be rejected, preserving the sole LNG/BULK basis.
+        pipeline.rev_index.register_circular(
+            circular_id="CIR-CCS-NARROW",
+            society="CCS",
+            title="Narrow Successor",
+            status="ACTIVE",
+            superseded_by=None,
+            effective_from="2028-01-01T00:00:00Z",
+            effective_until="2030-01-01T00:00:00Z",
+            allowed_vessel_classes=("CONTAINER_PANAMAX",),
+            required_endorsement="ENGINE_CHIEF_CLASS1",
+            clauses=(CircularClause("NARROW-1", "缩窄继任"),),
+        )
+        with self.assertRaises(MaritimeGuardError) as ctx:
+            pipeline.rev_index.supersede_circular("CIR-CCS-2026-14", "CIR-CCS-NARROW", expected_lock_version=1)
+        self.assertEqual(ctx.exception.code, "SUPERSEDE_SCOPE_GAP")
+        lng = pipeline.rev_index.resolve_applicable_versions(
+            "LNG_MEMBRANE", "2026-12-05T11:00:00Z", society="CCS"
+        )
+        self.assertEqual(lng.applicable_circular_ids, ("CIR-CCS-2026-14",))
 
     def test_http_server_stale_lock_supersede_returns_409(self) -> None:
         router = MaritimeHttpRouter(self.db_path, self.policy_path)

@@ -76,6 +76,12 @@ class MaritimeQaLedgerService:
         cache_key = build_cache_key(guard_digest, vessel_class, endorsements, query_ts, turns)
         cached = self.vault.get_cached_sheet(cache_key)
         sheet_id = f"mqa-{uuid.uuid4().hex[:12]}"
+        applicable_resolution = self.rev_index.resolve_applicable_versions(
+            vessel_class=vessel_class,
+            query_ts=query_ts,
+            society=allowed_societies[0] if len(allowed_societies) == 1 else None,
+        )
+        applicable_ids = applicable_resolution.applicable_circular_ids
 
         if cached is not None:
             payload = json.loads(str(cached["sheet_json"]))
@@ -97,6 +103,9 @@ class MaritimeQaLedgerService:
                 zero_obsolete_verified=bool(payload["zero_obsolete_verified"]),
                 sheet_status=str(payload["sheet_status"]),
                 diagnostics=tuple(payload.get("diagnostics", [])),
+                applicable_circular_ids=tuple(
+                    payload.get("applicable_circular_ids", applicable_ids)
+                ),
             )
         else:
             dialog = self.dialog_norm.normalize_turns(session_id=session_id, turns=turns)
@@ -126,6 +135,7 @@ class MaritimeQaLedgerService:
                 query_ts=query_ts,
                 cache_hit=False,
                 evicted_stale_cache=evicted,
+                applicable_circular_ids=applicable_ids,
             )
             now_iso = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
             self.vault.put_cached_sheet(

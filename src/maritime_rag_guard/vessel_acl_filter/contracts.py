@@ -55,9 +55,13 @@ class AclClauseCandidate:
     text: str
     position_rank: int
     acl_epoch: int
+    allowed_vessel_classes: tuple[str, ...] = ()
+    vessel_class_hint: str = ""
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        payload = asdict(self)
+        payload["allowed_vessel_classes"] = list(self.allowed_vessel_classes)
+        return payload
 
 
 @dataclass(frozen=True)
