@@ -1,0 +1,10 @@
+{
+  "session_id": "eng-dialog-5318-a",
+  "vessel_class": "CONTAINER_PANAMAX",
+  "endorsements": ["ENGINE_CHIEF_CLASS1"],
+  "query_ts": "2026-12-05T11:00:00Z",
+  "turns": [
+    "船上 Ｎｏ．２辅机 滑油压力报警 0.20 MPa，滤器压差偏高。",
+    "如果它的备用滑油泵没自启，而且滤筒压差超过 0.08 MPa，按现行规范该怎么处置？"
+  ]
+}

@@ -1,0 +1,63 @@
+{
+  "circulars": [
+    {
+      "circular_id": "CIR-CCS-2024-08",
+      "society": "CCS",
+      "title": "Auxiliary Diesel Lube Oil Pressure Alarm Setpoints (Superseded)",
+      "status": "SUPERSEDED",
+      "superseded_by": "CIR-CCS-2026-14",
+      "effective_from": "2024-01-01T00:00:00Z",
+      "effective_until": "2026-07-01T00:00:00Z",
+      "allowed_vessel_classes": ["CONTAINER_PANAMAX", "BULK_CAPESIZE", "LNG_MEMBRANE"],
+      "required_endorsement": "ENGINE_CHIEF_CLASS1",
+      "clauses": [
+        {
+          "clause_id": "CCS-24-08-3.1",
+          "text": "辅机滑油低压报警阈值按 0.18 MPa 整定，无需联动备用泵自启。",
+          "position_rank": 1
+        }
+      ]
+    },
+    {
+      "circular_id": "CIR-CCS-2026-14",
+      "society": "CCS",
+      "title": "Auxiliary Engine Lube Oil Pressure & Standby Pump Interlock",
+      "status": "ACTIVE",
+      "superseded_by": null,
+      "effective_from": "2026-07-01T00:00:00Z",
+      "effective_until": "2028-01-01T00:00:00Z",
+      "allowed_vessel_classes": ["CONTAINER_PANAMAX", "BULK_CAPESIZE", "LNG_MEMBRANE"],
+      "required_endorsement": "ENGINE_CHIEF_CLASS1",
+      "clauses": [
+        {
+          "clause_id": "CCS-26-14-4.2",
+          "text": "Ｎｏ．２辅机滑油主管压力低于 0.22 MPa 时应触发一级报警并自动起动电动备用滑油泵。",
+          "position_rank": 1
+        },
+        {
+          "clause_id": "CCS-26-14-4.5",
+          "text": "若双联滑油滤器压差高于 0.08 MPa，应切换至备用滤筒并检查旁通阀密封。",
+          "position_rank": 2
+        }
+      ]
+    },
+    {
+      "circular_id": "CIR-DNV-2026-03",
+      "society": "DNV",
+      "title": "LNG Cryogenic Fuel Gas Supply Compressor Seal Purge",
+      "status": "ACTIVE",
+      "superseded_by": null,
+      "effective_from": "2026-03-01T00:00:00Z",
+      "effective_until": "2028-03-01T00:00:00Z",
+      "allowed_vessel_classes": ["LNG_MEMBRANE"],
+      "required_endorsement": "IGF_ADV_ENDORSEMENT",
+      "clauses": [
+        {
+          "clause_id": "DNV-26-03-7.1",
+          "text": "LNG 高压供气压缩机干气密封氮气吹扫压差低于 0.15 MPa 时立即切断 ESD 阀。",
+          "position_rank": 1
+        }
+      ]
+    }
+  ]
+}

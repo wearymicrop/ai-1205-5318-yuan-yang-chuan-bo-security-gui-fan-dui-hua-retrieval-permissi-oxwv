@@ -1,0 +1,13 @@
+[build-system]
+requires = []
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "maritime-rag-guard"
+version = "0.1.0"
+description = "Maritime classification rule conversational RAG with pre-retrieval vessel ACL pruning and obsolete circular cut"
+requires-python = ">=3.11"
+dependencies = []
+
+[tool.setuptools.packages.find]
+where = ["src"]
